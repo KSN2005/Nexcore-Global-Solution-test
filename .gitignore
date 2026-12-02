@@ -1,0 +1,17 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+next-env.d.ts
+tsconfig.tsbuildinfo
+playwright-report/
+test-results/
+preview-dist/
+.env.local
+.env*.local

@@ -1,0 +1,122 @@
+@import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+
+/* ---- NexCore design system tokens ---- */
+:root {
+  --nc-olive: #3C4A2A;       /* Primary: Forest Olive */
+  --nc-moss: #22301F;        /* Primary dark: Deep Moss */
+  --nc-ink: #151B10;         /* Ink: Near-Black Green */
+  --nc-parchment: #EFE9DA;   /* Background: Parchment */
+  --nc-bone: #F8F5EC;        /* Surface: Bone */
+  --nc-sage: #A3AB84;        /* Secondary: Sage */
+  --nc-sage-pale: #DCE0C9;   /* Sage light: Pale Sage */
+  --nc-muted: #666C58;       /* Text muted: Olive Grey */
+  --nc-brass: #B58B3A;       /* Accent: Brass Gold */
+  --nc-error: #A63D32;       /* Error: Muted Red */
+  --nc-success: #3E7A4B;     /* Success: Forest Green */
+
+  --dark-line: rgba(248, 245, 236, 0.22);
+  --radius: 6px;
+
+  /* Responsive spacing scale */
+  --space-section-tight: clamp(2.5rem, 4vw, 3.5rem);
+  --space-section: clamp(3.5rem, 5.5vw, 5rem);
+  --space-hero: clamp(3.25rem, 5vw, 4.5rem);
+}
+
+@theme inline {
+  /* Core NexCore colour tokens */
+  --color-olive: var(--nc-olive);
+  --color-moss: var(--nc-moss);
+  --color-ink: var(--nc-ink);
+  --color-parchment: var(--nc-parchment);
+  --color-bone: var(--nc-bone);
+  --color-sage: var(--nc-sage);
+  --color-sage-pale: var(--nc-sage-pale);
+  --color-muted: var(--nc-muted);
+  --color-brass: var(--nc-brass);
+  --color-error: var(--nc-error);
+  --color-success: var(--nc-success);
+
+  /* Semantic tokens mapped strictly to NexCore tokens */
+  --color-background: var(--nc-parchment);
+  --color-foreground: var(--nc-ink);
+  --color-card: var(--nc-bone);
+  --color-border: var(--nc-sage);
+  --color-ring: var(--nc-sage-pale);
+
+  --color-primary: var(--nc-olive);
+  --color-primary-hover: var(--nc-moss);
+  --color-primary-text: var(--nc-olive);
+  --color-secondary: var(--nc-sage);
+
+  --color-olive-dark: var(--nc-moss);
+  --color-sage-light: var(--nc-sage-pale);
+  --color-sage-soft: var(--nc-sage-pale);
+  --color-cream: var(--nc-parchment);
+  --color-ivory: var(--nc-bone);
+  --color-paper: var(--nc-bone);
+  --color-charcoal: var(--nc-ink);
+  --color-gold: var(--nc-brass);
+  --color-warning: var(--nc-brass);
+  --color-espresso: var(--nc-moss);
+  --color-panel: var(--nc-moss);
+  --color-line: var(--nc-sage);
+  --color-line-strong: rgba(60, 74, 42, 0.5);
+  --color-dline: var(--dark-line);
+
+  --font-display: var(--font-playfair), Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --radius-lg: 6px;
+  --radius-md: 4px;
+  --radius-sm: 4px;
+}
+
+@layer base {
+  html { background: var(--nc-parchment); color: var(--nc-ink); scroll-behavior: smooth; }
+  body { font-family: var(--font-sans); font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; color: var(--nc-olive); }
+  :focus-visible { outline: 2px solid var(--nc-olive); outline-offset: 2px; border-radius: 4px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@layer components {
+  .container-x { max-width: 1240px; margin-inline: auto; padding-inline: 20px; }
+  @media (min-width: 768px) { .container-x { padding-inline: 32px; } }
+  .section-y { padding-block: var(--space-section); }
+  .section-y-tight { padding-block: var(--space-section-tight); }
+  .section-hero-y { padding-block: var(--space-hero); }
+  .num { font-variant-numeric: tabular-nums; }
+  .surface-grid { background-color: var(--nc-moss); }
+  .page-hero { background-color: var(--nc-moss); color: var(--nc-bone); }
+  .page-hero h1, .page-hero h2 { color: var(--nc-bone); }
+  .panel-dark { background: var(--nc-moss); border: 1px solid var(--nc-olive); border-radius: var(--radius-lg); }
+  .data-dot { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--nc-sage); }
+  .data-dot-warn { background: transparent; box-shadow: inset 0 0 0 2px var(--nc-brass); }
+  .fade-up { opacity: 0; animation: fadeUp 250ms ease-out forwards; }
+  @keyframes fadeUp { to { opacity: 1; } }
+}
+
+.page-hero .text-muted { color: var(--nc-sage-pale); }
+.page-hero a.hover\:text-charcoal:hover { color: var(--nc-bone); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-up { opacity: 1; animation: none; }
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Calculator hub components, scoped so they never clash with site styles */
+@layer components {
+  .calc-hub .card { @apply rounded-[6px] border border-sage bg-bone; }
+  .calc-hub .input { @apply w-full rounded-[4px] border border-olive/50 bg-bone px-3 py-2.5 text-[15px] text-ink outline-none transition-colors duration-200 focus:border-olive focus:ring-3 focus:ring-sage-pale; }
+  .calc-hub .input-err { @apply border-error focus:border-error focus:ring-error/20; }
+  .calc-hub .btn, .calc-hub .btn-primary, .calc-hub .btn-ghost { @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-[4px] px-4 py-2.5 text-sm font-semibold transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-olive disabled:opacity-50; }
+  .calc-hub .btn-primary { @apply bg-olive text-parchment hover:bg-moss; }
+  .calc-hub .btn-ghost { @apply border border-sage bg-bone text-olive hover:border-olive hover:bg-sage-pale; }
+  .calc-hub .chip { @apply rounded-[4px] border px-3.5 py-1.5 text-sm font-medium transition-colors duration-200; }
+  .calc-hub .label { @apply mb-1.5 block text-sm font-medium text-ink; }
+  .calc-hub input[type='range'] { accent-color: var(--nc-olive); }
+}

@@ -1,0 +1,4 @@
+import type { Metadata } from "next";
+import { InternationalPage } from "@/features/pricing/components/InternationalPage";
+export const metadata: Metadata = { title: "Bookkeeping for Canadian businesses", alternates: { canonical: "/canada-bookkeeping" } };
+export default function Page() { return <InternationalPage slug="canada-bookkeeping" />; }
