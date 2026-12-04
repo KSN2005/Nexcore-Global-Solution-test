@@ -15,16 +15,23 @@ export function isDatabaseConfigured() { return !!env.MONGODB_URI; }
 
 export async function connectDB() {
   if (!env.MONGODB_URI) throw new DatabaseNotConfigured();
-  if (cache.conn) return cache.conn;
+  if (cache.conn && mongoose.connection.readyState === 1) return cache.conn;
+  if (mongoose.connection.readyState !== 1 && mongoose.connection.readyState !== 2) {
+    cache.conn = null;
+    cache.promise = null;
+  }
   cache.promise ??= mongoose.connect(env.MONGODB_URI, {
     dbName: env.MONGODB_DB,
     bufferCommands: false,
-    serverSelectionTimeoutMS: 8000,
+    serverSelectionTimeoutMS: 5000,
+    connectTimeoutMS: 5000,
+    socketTimeoutMS: 10_000,
     maxPoolSize: 10,
   });
   try {
     cache.conn = await cache.promise;
   } catch (e) {
+    cache.conn = null;
     cache.promise = null;
     throw e;
   }

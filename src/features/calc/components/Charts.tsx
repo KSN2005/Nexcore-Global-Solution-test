@@ -22,7 +22,7 @@ function Donut({ spec }: { spec: ChartSpec }) {
   const total = data.reduce((a, d) => a + d.value, 0);
   if (!total) return null;
   const R = 15.9155;
-  const offsets = data.reduce<number[]>((acc, d, i) => { acc.push(i ? acc[i - 1] + (data[i - 1].value / total) * 100 : 0); return acc; }, []);
+  const offsets = data.reduce<number[]>((acc, _d, i) => { acc.push(i ? acc[i - 1] + (data[i - 1].value / total) * 100 : 0); return acc; }, []);
   return (
     <div className="grid items-center gap-6 sm:grid-cols-[160px_1fr]">
       <svg viewBox="0 0 42 42" className="mx-auto h-40 w-40 -rotate-90" role="img" aria-label={spec.title ?? 'Chart'}>

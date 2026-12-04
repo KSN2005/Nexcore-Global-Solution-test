@@ -115,10 +115,29 @@ describe("CORE pricing answers", () => {
     expect(a.escalate).toBe(true);
     expect(a.text).toMatch(/subject to official verification/);
   });
-  it("answers documents and international questions", () => {
+  it("answers documents cleanly, hides unapproved repo defaults on international packages, and quotes US$10 only when explicitly approved", () => {
     expect(pricingAnswer("Which documents are required for GST registration?", ctx)!.bullets!.length).toBeGreaterThan(3);
-    const us = pricingAnswer("How much does bookkeeping cost for a USA business?", ctx)!;
-    expect(us.kind).toBe("international");
-    expect(us.text).toMatch(/US\$10/);
+    const usUnapproved = pricingAnswer("How much does bookkeeping cost for a USA business?", ctx, new Date("2026-11-20"))!;
+    expect(usUnapproved.kind).toBe("international");
+    expect(usUnapproved.priceApproved).toBe(false);
+    expect(usUnapproved.text).toMatch(/Contact for pricing/);
+    expect(usUnapproved.text).not.toMatch(/US\$10/);
+
+    const approvedCtx = {
+      services: PRICED_SERVICES,
+      data: {
+        ...SEED_ENGINE_DATA,
+        tax: { ...SEED_ENGINE_DATA.tax, reviewedBy: "ca-1", reviewedOn: "2026-11-20" },
+      },
+      international: INTERNATIONAL_PACKAGES.map((p) =>
+        p.key === "us-bookkeeping"
+          ? { ...p, billingUnit: "per month", includedTransactions: 50, priceApproved: true, approvedBy: "partner-1", approvedAt: "2026-11-20" }
+          : p,
+      ),
+    };
+    const usApproved = pricingAnswer("How much does bookkeeping cost for a USA business?", approvedCtx, new Date("2026-11-20"))!;
+    expect(usApproved.priceApproved).toBe(true);
+    expect(usApproved.text).toMatch(/US\$10/);
+    expect(usApproved.text).toMatch(/per month/);
   });
 });

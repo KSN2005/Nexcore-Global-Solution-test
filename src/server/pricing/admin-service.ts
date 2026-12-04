@@ -78,7 +78,22 @@ export async function decideRevision(id: string, decision: "approve" | "reject",
   if (!rev) return { ok: false, code: "not_found", message: "Revision not found." };
   if (rev.status !== "pending") return { ok: false, code: "conflict", message: `This revision is already ${rev.status}.` };
   if (rev.proposedBy === actor.id) return { ok: false, code: "forbidden", message: "A change must be approved by someone other than the person who proposed it." };
-  if (decision === "approve") await repo.apply(rev.entity, rev.entityKey, rev.after);
+  if (decision === "approve") {
+    const today = new Date().toISOString().slice(0, 10);
+    const stampedAfter = { ...rev.after };
+    if (rev.entity === "settings") {
+      stampedAfter.reviewedBy ??= actor.id;
+      stampedAfter.reviewedOn ??= today;
+    } else if (rev.entity === "professional") {
+      stampedAfter.approvedBy ??= actor.id;
+      stampedAfter.approvedAt ??= today;
+    } else if (rev.entity === "service" || rev.entity === "international") {
+      stampedAfter.priceApproved ??= true;
+      stampedAfter.approvedBy ??= actor.id;
+      stampedAfter.approvedAt ??= today;
+    }
+    await repo.apply(rev.entity, rev.entityKey, stampedAfter);
+  }
   await repo.decide(id, decision === "approve" ? "approved" : "rejected", actor.id);
   await repo.audit({ actor: actor.id, action: `pricing.${decision}`, entity: rev.entity, entityId: rev.entityKey, data: { revision: id, before: rev.before, after: rev.after } });
   return { ok: true, value: { ...rev, status: decision === "approve" ? "approved" : "rejected", approvedBy: actor.id } };

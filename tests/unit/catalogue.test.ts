@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+vi.mock("server-only", () => ({}));
 import { DIVISIONS, allServices, COUNTRY_PAGES } from "@/config/catalogue";
 import { INDUSTRIES } from "@/config/content";
 import { rateLimit, resetRateLimits } from "@/lib/security/rate-limit";

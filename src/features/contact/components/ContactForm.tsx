@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { leadInputSchema, LEAD_TOPICS, CONSENT_TEXT, type LeadInput } from "@/features/contact/schemas/lead";
@@ -10,12 +10,82 @@ import { Alert } from "@/components/ui/card";
 import { COMPANY } from "@/config/site";
 
 type Result = { kind: "sent"; text: string } | { kind: "failed"; text: string } | null;
+type AttemptState = { busy: boolean; sig: string; key: string };
+const formAttempts = new Map<string, AttemptState>();
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        el: HTMLElement | string,
+        opts: {
+          sitekey: string;
+          callback: (t: string) => void;
+          "expired-callback"?: () => void;
+          "error-callback"?: () => void;
+        },
+      ) => string;
+      reset: (id?: string) => void;
+      remove: (id: string) => void;
+    };
+  }
+}
+
+function newAttemptKey() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    return "nxl-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
 
 export function ContactForm({ defaultTopic, defaultMessage, serviceSlug, source = "website", narrow = false }: {
     defaultTopic?: string; defaultMessage?: string; serviceSlug?: string; source?: "website" | "package_builder"; narrow?: boolean;
 }) {
+    const formId = useId();
+    const boxId = `cf-turnstile-${formId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     const [result, setResult] = useState<Result>(null);
+    const [botToken, setBotToken] = useState<string>("");
+    const [widgetId, setWidgetId] = useState<string | null>(null);
     const today = new Date().toISOString().slice(0, 10);
+
+    useEffect(() => () => { formAttempts.delete(formId); }, [formId]);
+
+    useEffect(() => {
+        if (!TURNSTILE_SITE_KEY) return;
+        let mounted = true;
+        let renderedId: string | undefined;
+        const mount = () => {
+            const el = document.getElementById(boxId);
+            if (!mounted || !el || !window.turnstile || renderedId) return;
+            renderedId = window.turnstile.render(el, {
+                sitekey: TURNSTILE_SITE_KEY,
+                callback: (t) => setBotToken(t),
+                "expired-callback": () => setBotToken(""),
+                "error-callback": () => {
+                    setBotToken("");
+                    setResult({ kind: "failed", text: "Security verification could not complete. Please refresh the check or contact us directly." });
+                },
+            });
+            setWidgetId(renderedId);
+        };
+        if (window.turnstile) {
+            mount();
+        } else {
+            const s = document.createElement("script");
+            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+            s.async = true;
+            s.defer = true;
+            s.onload = mount;
+            s.onerror = () => {
+                setResult({ kind: "failed", text: "Security verification could not load in your browser. Please disable script blockers for this page or contact us directly." });
+            };
+            document.head.appendChild(s);
+        }
+        return () => {
+            mounted = false;
+            if (renderedId && window.turnstile) window.turnstile.remove(renderedId);
+        };
+    }, [boxId]);
+
     const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<LeadInput>({
         resolver: zodResolver(leadInputSchema),
         defaultValues: {
@@ -26,18 +96,47 @@ export function ContactForm({ defaultTopic, defaultMessage, serviceSlug, source 
     });
 
     async function onSubmit(values: LeadInput) {
+        const cur = formAttempts.get(formId);
+        if (cur?.busy) return;
+        if (TURNSTILE_SITE_KEY && !botToken) {
+            setResult({ kind: "failed", text: "Please complete the verification check before submitting." });
+            return;
+        }
+        const sig = JSON.stringify(values);
+        const key = cur && cur.sig === sig ? cur.key : newAttemptKey();
+        const state: AttemptState = { busy: true, sig, key };
+        formAttempts.set(formId, state);
         setResult(null);
         try {
-            const r = await fetch("/api/v1/leads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+            const r = await fetch("/api/v1/leads", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    ...values,
+                    idempotencyKey: key,
+                    ...(TURNSTILE_SITE_KEY ? { turnstileToken: botToken } : {}),
+                }),
+            });
             const body = await r.json().catch(() => ({}));
-            if (r.status === 201) { setResult({ kind: "sent", text: `${body.data.message} Your reference is ${body.data.reference}.` }); return; }
+            if ((r.status === 201 || r.status === 200) && body?.data?.reference) {
+                formAttempts.delete(formId);
+                setResult({ kind: "sent", text: `${body.data.message} Your reference is ${body.data.reference}.` });
+                return;
+            }
             if (r.status === 422 && body?.error?.fields) {
                 for (const [k, v] of Object.entries(body.error.fields as Record<string, string>)) setError(k as keyof LeadInput, { message: v });
                 return;
             }
-            setResult({ kind: "failed", text: body?.error?.message ?? "Your enquiry was not sent." });
+            const reason = body?.error?.message ?? "Your enquiry was not saved.";
+            setResult({ kind: "failed", text: `${reason} Your details are still in the form—please try again in a moment.` });
         } catch {
-            setResult({ kind: "failed", text: "Your enquiry was not sent because our server couldn't be reached." });
+            setResult({ kind: "failed", text: "Your enquiry was not sent because our server couldn't be reached. Your details are still in the form—please try again." });
+        } finally {
+            state.busy = false;
+            if (TURNSTILE_SITE_KEY && widgetId && window.turnstile) {
+                setBotToken("");
+                window.turnstile.reset(widgetId);
+            }
         }
     }
 
@@ -69,6 +168,7 @@ export function ContactForm({ defaultTopic, defaultMessage, serviceSlug, source 
                 <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-olive" {...register("consent")} {...a("consent")} /><span>{CONSENT_TEXT}</span></label>
                 {err("consent")}
             </div>
+            {TURNSTILE_SITE_KEY && <div id={boxId} className={span} />}
             {result?.kind === "failed" && <Alert tone="error" className={span}>{result.text} Please call {COMPANY.phones[0]} or email {COMPANY.email}.</Alert>}
             <div className={span}>
                 <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">{isSubmitting ? "Sending…" : "Request consultation"}</Button>

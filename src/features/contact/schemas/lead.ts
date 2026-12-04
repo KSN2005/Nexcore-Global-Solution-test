@@ -26,6 +26,8 @@ export const leadInputSchema = z
     preferredSlot: z.union([z.literal(""), z.enum(["morning", "afternoon", "evening"])]).optional(),
     consent: z.literal(true, { message: "Please agree so we can reply to you" }),
     source: z.enum(["website", "core", "package_builder"]).default("website"),
+    idempotencyKey: z.string().trim().min(8).max(80).regex(/^[a-zA-Z0-9_-]+$/).optional(),
+    turnstileToken: z.string().trim().max(4096).optional(),
     website: z.string().max(0, "Submission rejected").optional(), // honeypot
   })
   .superRefine((v, ctx) => {

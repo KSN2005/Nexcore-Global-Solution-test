@@ -86,9 +86,19 @@ export type PricedService = {
   documents?: string[];
   timeline?: string;
   keywords?: string[];
+  priceApproved?: boolean;
+  approvedBy?: string;
+  approvedAt?: string;
 };
 
-export type ProfessionalFeeRule = { key: string; label: string; amount: number; scope: string[] };
+export type ProfessionalFeeRule = {
+  key: string;
+  label: string;
+  amount: number;
+  scope: string[];
+  approvedBy?: string;
+  approvedAt?: string;
+};
 
 export type TaxSettings = {
   /** GST on NexCore's professional fee, percent. */
@@ -127,8 +137,10 @@ export type Breakdown = {
     thirdParty: number;
     thirdPartyUnpriced: number;
     tax: number;
-    /** Sum of every known line. When status is incomplete, this excludes the unknown fees. */
-    total: number;
+    /** Sum of known lines only; null when any fee is unknown or professional fee is unset. */
+    total: number | null;
+    /** Present only when every component is verified/priced and complete. */
+    completeTotal: number | null;
   };
   status: QuoteStatus;
   assumptions: string[];

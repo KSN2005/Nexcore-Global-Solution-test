@@ -8,10 +8,15 @@ node_modules/
 *.p12
 *.pfx
 *.jks
+*.crt
+*.cer
+*.log
 next-env.d.ts
 tsconfig.tsbuildinfo
 playwright-report/
 test-results/
 preview-dist/
+coverage/
+.vercel/
 .env.local
 .env*.local

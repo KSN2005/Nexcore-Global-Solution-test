@@ -1,15 +1,64 @@
 import "server-only";
+import mongoose from "mongoose";
 import { connectDB } from "@/server/db/mongodb";
 import { AuditLog } from "@/server/models/AuditLog";
 import {
   GovernmentFeeSchedule, InternationalPackageModel, PricedServiceModel, PricingRevision, PricingSettings, ProfessionalFeeRule, Quotation,
 } from "@/server/models/Pricing";
-import type { QuoteRepository } from "./quote-service";
+import type { QuoteRecord, QuoteRepository } from "./quote-service";
 import type { AdminRepository, Entity, Revision } from "./admin-service";
+
+function isStandaloneTxErr(err: unknown) {
+  const e = err as { code?: number; message?: string };
+  return e?.code === 20 || e?.code === 263 || e?.code === 303 || /Transaction numbers are only allowed on a replica set|does not support retryable writes/i.test(e?.message ?? "");
+}
 
 export const mongoQuoteRepository: QuoteRepository = {
   async save(q) { await connectDB(); await Quotation.create(q); },
   async audit(e) { await connectDB(); await AuditLog.create({ actor: "public", ...e }); },
+  async remove(reference) { await connectDB(); await Quotation.deleteOne({ reference }); },
+  async findByIdempotencyKey(key) {
+    await connectDB();
+    const doc = await Quotation.findOne({ idempotencyKey: key }).lean();
+    return doc ? (doc as unknown as QuoteRecord) : null;
+  },
+  async saveWithAudit(q, audit) {
+    await connectDB();
+    try {
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          await Quotation.create([q], { session });
+          await AuditLog.create([{ actor: "public", ...audit }], { session });
+        });
+        return { quote: q, deduplicated: false };
+      } finally {
+        await session.endSession();
+      }
+    } catch (err) {
+      if ((err as { code?: number })?.code === 11000 && q.idempotencyKey) {
+        const existing = await Quotation.findOne({ idempotencyKey: q.idempotencyKey }).lean();
+        if (existing) return { quote: existing as unknown as QuoteRecord, deduplicated: true };
+      }
+      if (!isStandaloneTxErr(err)) throw err;
+      try {
+        await Quotation.create(q);
+        try {
+          await AuditLog.create({ actor: "public", ...audit });
+          return { quote: q, deduplicated: false };
+        } catch (auditErr) {
+          await Quotation.deleteOne({ reference: q.reference }).catch(() => {});
+          throw auditErr;
+        }
+      } catch (fbErr) {
+        if ((fbErr as { code?: number })?.code === 11000 && q.idempotencyKey) {
+          const existing = await Quotation.findOne({ idempotencyKey: q.idempotencyKey }).lean();
+          if (existing) return { quote: existing as unknown as QuoteRecord, deduplicated: true };
+        }
+        throw fbErr;
+      }
+    }
+  },
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

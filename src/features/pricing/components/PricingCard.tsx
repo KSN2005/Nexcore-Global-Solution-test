@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { calculate, type EngineData } from "@/features/pricing/lib/engine";
+import { CONTACT_FOR_PRICING, isServicePriceApproved } from "@/features/pricing/lib/approval";
 import { inr, shortDate } from "@/features/pricing/lib/format";
 import type { Breakdown, PricedService } from "@/features/pricing/lib/types";
 import { portal } from "@/config/pricing/sources";
@@ -27,9 +28,14 @@ export function governmentSummary(s: PricedService, b: Breakdown) {
   if (s.noGovernmentFiling) return { value: "None", note: "No government filing" };
   const gov = b.lines.filter((l) => l.kind === "government");
   const unknown = gov.filter((l) => l.amount === null);
-  if (!unknown.length) return { value: inr(b.totals.governmentKnown), note: gov.length > 1 ? `${gov.length} fees` : undefined };
-  if (unknown.length === gov.length) return { value: "Subject to official verification", note: undefined };
-  return { value: `${inr(b.totals.governmentKnown)} + more`, note: `${unknown.length} fee${unknown.length > 1 ? "s" : ""} subject to official verification` };
+  const unverified = gov.filter((l) => l.status !== "verified");
+  if (unknown.length || unverified.length) {
+    if (unknown.length === gov.length || unverified.length === gov.length) {
+      return { value: "Subject to official verification", note: undefined };
+    }
+    return { value: `${inr(b.totals.governmentKnown)} + more`, note: `${Math.max(unknown.length, unverified.length)} fee${Math.max(unknown.length, unverified.length) > 1 ? "s" : ""} pending verification` };
+  }
+  return { value: inr(b.totals.governmentKnown), note: gov.length > 1 ? `${gov.length} fees` : undefined };
 }
 
 function lastVerified(b: Breakdown) {
@@ -39,17 +45,45 @@ function lastVerified(b: Breakdown) {
 
 export function PricingCard({ service: s, data }: { service: PricedService; data: EngineData }) {
   const b = calculate(s, {}, data);
+  const approval = isServicePriceApproved(s, b, data);
   const gs = governmentSummary(s, b);
   const tp = b.lines.filter((l) => l.kind === "third_party");
   const p = portal(s.portalKey);
   const evidence = b.lines.find((l) => l.kind === "government" && l.evidenceUrl)?.evidenceUrl;
   const lv = lastVerified(b);
-  const badge = STATUS_BADGE[b.status];
+  const badge = approval.approved
+    ? STATUS_BADGE[b.status]
+    : b.status === "incomplete"
+      ? STATUS_BADGE.incomplete
+      : { label: CONTACT_FOR_PRICING, tone: "neutral" as const };
   const ask = `How much does ${s.name.toLowerCase()} cost?`;
   const topic = TOPIC_BY_CATEGORY[s.category];
   const applyHref = `/contact?topic=${encodeURIComponent(topic)}&message=${encodeURIComponent(`I'd like to apply for: ${s.name}.`)}#enquire`;
   const notes = [gs.note, tp.length ? `${tp.map((t) => t.label.replace(/ × \d+$/, "")).join(", ")} quoted separately` : ""].filter(Boolean);
   const dot = { success: "bg-success", warning: "bg-warning", neutral: "bg-muted" }[badge.tone];
+  const headlinePrice = approval.approved
+    ? b.status === "custom_quote"
+      ? "On quote"
+      : inr(b.totals.completeTotal ?? b.totals.total)
+    : CONTACT_FOR_PRICING;
+  const govCell = s.noGovernmentFiling
+    ? "None"
+    : gs.value.startsWith("Subject")
+      ? "To verify"
+      : approval.approved
+        ? gs.value.replace(" + more", "+")
+        : gs.value.includes("+")
+          ? "Pending"
+          : gs.value;
+  const proCell = approval.approved
+    ? b.totals.professional === null
+      ? s.pricing === "package"
+        ? "Package"
+        : "Quote"
+      : inr(b.totals.professional)
+    : "On quote";
+  const taxCell = approval.approved && b.totals.tax ? inr(b.totals.tax) : "—";
+
   return (
     <article data-card data-slug={s.slug} data-category={s.category} data-dept={s.portalKey} data-state={s.stateSpecific ? "state" : "all"}
       data-billing={s.billing} data-fee={feeType(s, data)} data-applicants={s.applicants.join(" ")}
@@ -64,15 +98,15 @@ export function PricingCard({ service: s, data }: { service: PricedService; data
 
       <div className="mt-5 flex items-end justify-between gap-3">
         <div>
-          <p className="text-xs text-muted">{b.status === "verified" ? "Total" : "Estimated total"}</p>
-          <p className="num text-3xl font-extrabold tracking-tight text-ink">{b.status === "custom_quote" ? "On quote" : inr(b.totals.total)}</p>
+          <p className="text-xs text-muted">{approval.approved ? "Total" : "Pricing"}</p>
+          <p className={`num font-extrabold tracking-tight text-ink ${approval.approved ? "text-3xl" : "text-xl"}`}>{headlinePrice}</p>
         </div>
         <a href={`/transparent-pricing?service=${s.slug}#calculator`} data-calc-open={s.slug} className="whitespace-nowrap rounded-[4px] px-2 py-1 text-sm font-semibold text-olive hover:bg-sage-pale">Calculate →</a>
       </div>
       <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-[4px] bg-sage text-xs">
-        <Cell k="Government" v={gs.value.startsWith("Subject") ? "To verify" : gs.value === "None" ? "None" : gs.value.replace(" + more", "+")} />
-        <Cell k="Our fee" v={b.totals.professional === null ? (s.pricing === "package" ? "Package" : "Quote") : inr(b.totals.professional)} />
-        <Cell k="GST" v={b.totals.tax ? inr(b.totals.tax) : "—"} />
+        <Cell k="Government" v={govCell} />
+        <Cell k="Our fee" v={proCell} />
+        <Cell k="GST" v={taxCell} />
       </dl>
       {notes.length > 0 && <p className="mt-2 text-xs text-muted">{notes.join(" · ")}</p>}
       <p className="mt-2 text-xs text-muted">
@@ -87,7 +121,7 @@ export function PricingCard({ service: s, data }: { service: PricedService; data
           {s.excludes && <div><p className="font-semibold text-ink">Not included</p><ul className="mt-1 list-disc space-y-0.5 pl-5">{s.excludes.map((x) => <li key={x}>{x}</li>)}</ul></div>}
           {s.documents && <div><p className="font-semibold text-ink">Documents</p><ul className="mt-1 list-disc space-y-0.5 pl-5">{s.documents.map((x) => <li key={x}>{x}</li>)}</ul></div>}
           {s.timeline && <div><p className="font-semibold text-ink">Timeline</p><p className="mt-1">{s.timeline}</p></div>}
-          {b.assumptions.length > 0 && <p className="text-xs">Card price based on: {b.assumptions.join("; ")}.</p>}
+          {approval.approved && b.assumptions.length > 0 && <p className="text-xs">Card price based on: {b.assumptions.join("; ")}.</p>}
         </div>
       </details>
 

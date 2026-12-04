@@ -8,6 +8,8 @@ const LeadSchema = new Schema(
   {
     organisationId: { type: Schema.Types.ObjectId, ref: "Organisation", index: true, default: null },
     reference: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, trim: true, unique: true, sparse: true },
+    requestDigest: { type: String, trim: true },
     name: { type: String, required: true, trim: true, minlength: 2, maxlength: 120 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254, index: true },
     phone: { type: String, trim: true, maxlength: 32 },

@@ -16,6 +16,9 @@ export type InternationalPackage = {
   scope: string[];
   excludes: string[];
   integrations?: string[];
+  priceApproved?: boolean;
+  approvedBy?: string;
+  approvedAt?: string;
 };
 
 export const INTEGRATIONS = ["QuickBooks Online", "Xero", "Zoho Books", "Excel / CSV"];

@@ -5,7 +5,8 @@
  * server when a quotation is created.
  */
 import { calculate, type EngineData } from "@/features/pricing/lib/engine";
-import { FEE_STATUS, QUOTE_STATUS, inr, shortDate } from "@/features/pricing/lib/format";
+import { CONTACT_FOR_PRICING, isServicePriceApproved } from "@/features/pricing/lib/approval";
+import { FEE_STATUS, inr, shortDate } from "@/features/pricing/lib/format";
 import type { Breakdown, FieldDef, Inputs, PricedService } from "@/features/pricing/lib/types";
 import { CATEGORIES } from "@/config/pricing/services";
 
@@ -17,6 +18,7 @@ export type PricingUIOptions = {
 };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const safeHref = (u: string) => (/^https?:\/\//i.test(u.trim()) ? esc(u.trim()) : "");
 const TOPIC: Record<string, string> = { A: "Company or LLP registration", B: "ROC compliance", C: "GST", D: "Income tax", E: "Licences and registrations", F: "Licences and registrations", G: "Licences and registrations", H: "Accounting and bookkeeping" };
 const PAGE = 24;
 
@@ -101,34 +103,52 @@ export function enhancePricing(root: HTMLElement, d: PricingUIData, opts: Pricin
       }
     };
 
-    const lineHtml = (l: Breakdown["lines"][number]) => {
+    const lineHtml = (l: Breakdown["lines"][number], approved: boolean) => {
       const st = l.status ? FEE_STATUS[l.status] : null;
-      const value = l.amount === null ? (l.kind === "government" ? "Subject to official verification" : l.kind === "professional" ? "Custom quote" : "Quoted separately") : inr(l.amount);
+      const govVerified = l.kind === "government" && l.status === "verified" && l.amount !== null;
+      const value = !approved && !govVerified
+        ? (l.kind === "government" && l.amount === null ? "Subject to official verification" : CONTACT_FOR_PRICING)
+        : l.amount === null
+          ? (l.kind === "government" ? "Subject to official verification" : l.kind === "professional" ? "Custom quote" : "Quoted separately")
+          : inr(l.amount);
+      const safeEvidence = l.evidenceUrl ? safeHref(l.evidenceUrl) : "";
       const meta = [l.detail, st && l.kind === "government" ? (l.status === "verified" ? `Verified ${shortDate(l.lastVerified)}` : st.label) : "",
-        l.evidenceUrl ? `<a class="text-primary-text underline underline-offset-2" href="${esc(l.evidenceUrl)}" target="_blank" rel="noopener noreferrer">Official source</a>` : ""].filter(Boolean);
+      safeEvidence ? `<a class="text-primary-text underline underline-offset-2" href="${safeEvidence}" target="_blank" rel="noopener noreferrer">Official source</a>` : ""].filter(Boolean);
       return `<div class="flex items-start justify-between gap-4 px-4 py-2.5"><div><p>${esc(l.label)}</p>${meta.length ? `<p class="text-xs text-muted">${meta.map((m) => m!.startsWith("<a") ? m : esc(m!)).join(" · ")}</p>` : ""}</div>
-        <p class="num shrink-0 text-right font-semibold ${l.amount === null ? "max-w-[12rem] text-xs text-muted" : ""}">${esc(value)}</p></div>`;
+        <p class="num shrink-0 text-right font-semibold ${l.amount === null || (!approved && !govVerified) ? "max-w-[12rem] text-xs text-muted" : ""}">${esc(value)}</p></div>`;
     };
 
-    const group = (title: string, lines: Breakdown["lines"]) => lines.length ? `<div class="border-b border-sage"><p class="bg-parchment px-4 py-1.5 text-xs font-semibold text-muted">${title}</p>${lines.map(lineHtml).join("")}</div>` : "";
+    const group = (title: string, lines: Breakdown["lines"], approved: boolean) =>
+    lines.length ? `<div class="border-b border-sage"><p class="bg-parchment px-4 py-1.5 text-xs font-semibold text-muted">${esc(title)}</p>${lines.map((l) => lineHtml(l, approved)).join("")}</div>` : "";
 
     const render = () => {
       const s = d.services.find((x) => x.slug === select!.value);
       if (!s) { out.innerHTML = ""; return; }
       read(s);
       const b = calculate(s, inputs, d.data);
-      const q = QUOTE_STATUS[b.status];
-      const tone = b.status === "verified" ? "border-success/50 bg-bone" : b.status === "custom_quote" ? "border-sage bg-bone" : "border-brass bg-bone";
-      const summary = `Quote request: ${s.name}. ${b.assumptions.join("; ")}. Calculator estimate: ${inr(b.totals.total)} (${q.label}).`;
+      const approval = isServicePriceApproved(s, b, d.data);
+      const approved = approval.approved;
+      const statusTitle = approved ? "Verified total" : CONTACT_FOR_PRICING;
+      const statusNote = approved
+        ? "Every government fee here was verified against its official source."
+        : b.status === "incomplete"
+          ? "Government fee subject to official verification. Final pricing is provided after confirmation."
+          : "Published pricing awaits team verification and approval. Request a quote for an itemised breakdown.";
+      const tone = approved ? "border-success/50 bg-bone" : "border-brass bg-bone";
+      const totalLabel = approved ? "Total payable" : "Pricing";
+      const totalValue = approved ? inr(b.totals.completeTotal) : CONTACT_FOR_PRICING;
+      const summary = approved
+        ? `Quote request: ${s.name}. ${b.assumptions.join("; ")}. Approved estimate: ${inr(b.totals.completeTotal)}.`
+        : `Quote request: ${s.name}. ${CONTACT_FOR_PRICING}${b.assumptions.length ? ` (${b.assumptions.join("; ")})` : ""}.`;
       const href = opts.contactHref ? opts.contactHref(TOPIC[s.category], summary) : `/contact?topic=${encodeURIComponent(TOPIC[s.category])}&message=${encodeURIComponent(summary)}#enquire`;
       out.innerHTML = `
-        <div class="rounded-[6px] border ${tone} px-4 py-3 text-sm" role="status"><p class="font-semibold text-ink">${esc(q.label)}</p><p class="text-muted">${esc(q.note)}</p></div>
+        <div class="rounded-[6px] border ${tone} px-4 py-3 text-sm" role="status"><p class="font-semibold text-ink">${esc(statusTitle)}</p><p class="text-muted">${esc(statusNote)}</p></div>
         <div class="mt-4 overflow-hidden rounded-[6px] border border-sage bg-bone text-sm">
-          ${group("Government fees (paid to the authority at actuals)", b.lines.filter((l) => l.kind === "government"))}
-          ${group("NexCore professional fee", b.lines.filter((l) => l.kind === "professional"))}
-          ${group("Third-party charges", b.lines.filter((l) => l.kind === "third_party"))}
-          ${group("GST and taxes", b.lines.filter((l) => l.kind === "tax"))}
-          <div class="flex items-center justify-between gap-4 bg-sage-pale/60 px-4 py-3 text-ink"><p class="font-bold">${b.status === "verified" ? "Total payable" : "Estimated total"}</p><p class="num text-xl font-extrabold">${b.status === "custom_quote" ? "On quotation" : inr(b.totals.total)}</p></div>
+          ${group("Government fees (paid to the authority at actuals)", b.lines.filter((l) => l.kind === "government"), approved)}
+          ${group("NexCore professional fee", b.lines.filter((l) => l.kind === "professional"), approved)}
+          ${group("Third-party charges", b.lines.filter((l) => l.kind === "third_party"), approved)}
+          ${group("GST and taxes", b.lines.filter((l) => l.kind === "tax"), approved)}
+          <div class="flex items-center justify-between gap-4 bg-sage-pale/60 px-4 py-3 text-ink"><p class="font-bold">${esc(totalLabel)}</p><p class="num text-xl font-extrabold">${esc(totalValue)}</p></div>
         </div>
         ${b.missing.length ? `<p class="mt-3 text-sm"><span class="font-semibold">Add to complete:</span> ${esc(b.missing.join(", "))}</p>` : ""}
         ${b.assumptions.length ? `<p class="mt-3 text-sm text-muted"><span class="font-semibold text-ink">Assumptions:</span> ${esc(b.assumptions.join("; "))}</p>` : ""}
@@ -137,7 +157,7 @@ export function enhancePricing(root: HTMLElement, d: PricingUIData, opts: Pricin
           <a href="${esc(href)}" data-calc-request class="inline-flex h-11 items-center rounded-[4px] bg-olive px-5 font-semibold text-parchment hover:bg-moss">Request this quote</a>
           <button type="button" data-core-ask="${esc(`How much does ${s.name.toLowerCase()} cost?`)}" class="inline-flex h-11 items-center rounded-[4px] border border-sage px-5 font-semibold text-olive hover:border-olive hover:bg-sage-pale">Talk to CORE</button>
         </div>
-        <p class="mt-3 text-xs text-muted">An estimate for information. The amount you pay is confirmed in a quotation calculated on our server${b.status === "verified" ? "" : " and checked by a NexCore professional"}.</p>`;
+        <p class="mt-3 text-xs text-muted">${approved ? "Every figure shown above matches verified official sources and approved NexCore schedules." : "An enquiry is confirmed by a formal quotation from a NexCore professional."}</p>`;
     };
 
     const build = () => {

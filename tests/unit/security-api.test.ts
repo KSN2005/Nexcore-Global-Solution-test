@@ -90,7 +90,7 @@ describe("public & admin route handlers", () => {
     expect(body.error.code).toBe("unavailable");
   });
 
-  it("requires database on POST /api/v1/quotes and ignores forged content", async () => {
+  it("disables public quote submission on POST /api/v1/quotes by default", async () => {
     const res = await quotesPost(
       new Request("http://localhost/api/v1/quotes", {
         method: "POST",
@@ -98,7 +98,9 @@ describe("public & admin route handlers", () => {
         body: JSON.stringify({ serviceSlug: "gst-registration", inputs: {}, contact: { name: "Demo" }, consent: true }),
       }),
     );
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error.code).toBe("endpoint_disabled");
   });
 
   it("clamps limit on GET /api/v1/services and returns Retry-After when rate-limited", async () => {

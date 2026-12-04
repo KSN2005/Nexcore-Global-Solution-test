@@ -1,6 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+vi.mock("server-only", () => ({}));
 import { leadInputSchema } from "@/features/contact/schemas/lead";
 import { createLead, type LeadRepository, type NewLead } from "@/server/services/lead-service";
+import { notifyLeadCreated } from "@/server/notifications/lead-notify";
 
 const good = { name: "Demo Customer", email: "demo@example.com", topic: "GST", message: "Need GST registration for a new company.", consent: true };
 
@@ -60,5 +62,68 @@ describe("createLead service", () => {
     const m = memoryRepo();
     expect(await createLead({ ...good, website: "http://spam" }, ctx, m.repo)).toEqual({ ok: false, kind: "spam" });
     expect(m.leads).toHaveLength(0);
+  });
+  it("reuses existing lead reference on idempotent retry without creating duplicates", async () => {
+    const m = memoryRepo();
+    const repo: LeadRepository = {
+      ...m.repo,
+      async findByIdempotencyKey(key) {
+        const hit = m.leads.find((l) => l.idempotencyKey === key);
+        return hit ? { id: "id-1", reference: hit.reference } : null;
+      },
+    };
+    const r1 = await createLead({ ...good, idempotencyKey: "retry_key_1234" }, ctx, repo);
+    const r2 = await createLead({ ...good, idempotencyKey: "retry_key_1234" }, ctx, repo);
+    expect(r1.ok && r2.ok).toBe(true);
+    if (!r1.ok || !r2.ok) return;
+    expect(r1.deduplicated).toBe(false);
+    expect(r2.deduplicated).toBe(true);
+    expect(r2.reference).toBe(r1.reference);
+    expect(m.leads).toHaveLength(1);
+    expect(m.audits).toHaveLength(1);
+  });
+  it("rolls back the lead if writing the audit log fails", async () => {
+    const leads: NewLead[] = [];
+    const repo: LeadRepository = {
+      async create(l) { leads.push(l); return { id: `id-${leads.length}` }; },
+      async audit() { throw new Error("audit write failed"); },
+      async remove(id) { if (id === "id-1") leads.pop(); },
+    };
+    await expect(createLead(good, ctx, repo)).rejects.toThrow("audit write failed");
+    expect(leads).toHaveLength(0);
+  });
+});
+
+describe("enquiry email notification", () => {
+  const sampleLead: NewLead = {
+    reference: "NXL-TEST1234",
+    name: "Demo\r\nCustomer",
+    email: "demo@example.com",
+    topic: "GST",
+    message: "Need GST registration.",
+    source: "website",
+    consent: { contact: true, text: "agreed", at: new Date("2026-12-02T00:00:00Z") },
+    meta: { ipHash: "abc", userAgent: "vitest" },
+  };
+  it("sends notification via configured SMTP transport and sanitizes header newlines", async () => {
+    const sent: { host: string; subject: string; to: string; text: string }[] = [];
+    const res = await notifyLeadCreated(sampleLead, {
+      smtp: { host: "smtp.example.com", port: 587, user: "mailer@nexcore.example", password: "pw" },
+      recipient: "info@nexcoreglobalsolution.com",
+      send: async (cfg, msg) => { sent.push({ host: cfg.host, subject: msg.subject, to: msg.to, text: msg.text }); },
+    });
+    expect(res).toEqual({ status: "sent", recipient: "info@nexcoreglobalsolution.com" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).not.toContain("\n");
+    expect(sent[0].text).toContain("NXL-TEST1234");
+  });
+  it("reports failure cleanly without throwing when SMTP delivery fails", async () => {
+    const res = await notifyLeadCreated(sampleLead, {
+      smtp: { host: "smtp.example.com", port: 587 },
+      recipient: "info@nexcoreglobalsolution.com",
+      send: async () => { throw new Error("SMTP 550 relay denied"); },
+    });
+    expect(res.status).toBe("failed");
+    if (res.status === "failed") expect(res.error).toContain("SMTP 550");
   });
 });

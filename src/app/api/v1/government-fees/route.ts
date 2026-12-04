@@ -1,5 +1,6 @@
 import { getPricing } from "@/server/pricing/pricing-repository";
 import { effectiveStatus } from "@/features/pricing/lib/engine";
+import { isTaxApproved } from "@/features/pricing/lib/approval";
 import { rateLimit, clientKey } from "@/lib/security/rate-limit";
 import { ok, fail } from "@/lib/utils/api";
 
@@ -11,7 +12,18 @@ export async function GET(req: Request) {
   try {
     const p = await getPricing();
     const now = new Date();
-    const fees = Object.values(p.data.fees).map((f) => ({ ...f, effectiveStatus: effectiveStatus(f, now).status }))
+    const taxApproved = isTaxApproved(p.data.tax);
+    const fees = Object.values(p.data.fees)
+      .map((f) => {
+        const eff = effectiveStatus(f, now).status;
+        const verifiedForDisplay = eff === "verified";
+        return {
+          ...f,
+          effectiveStatus: eff,
+          approvedForPublicDisplay: taxApproved && verifiedForDisplay,
+          rule: verifiedForDisplay ? f.rule : { type: "unknown" as const },
+        };
+      })
       .filter((f) => !status || f.effectiveStatus === status);
     return ok({ dataSource: p.source, fees });
   } catch (e) {

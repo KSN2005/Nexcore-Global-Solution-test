@@ -5,22 +5,30 @@
   "type": "module",
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "next build",
+    "build": "tsx scripts/db/prebuild-check.ts && next build",
     "start": "next start -p 3000",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "seed": "tsx scripts/seed.ts",
+    "db:check": "tsx scripts/db/prebuild-check.ts",
+    "db:setup": "tsx scripts/db/setup.ts",
+    "db:setup:apply": "tsx scripts/db/setup.ts --apply",
+    "db:seed:dry": "tsx scripts/db/setup.ts --dry-run",
+    "db:seed": "tsx scripts/db/setup.ts --apply",
+    "db:verify": "tsx scripts/db/verify-parity.ts",
+    "db:migrate": "tsx scripts/db/setup.ts --apply",
     "preview:build": "tsx scripts/preview/build-preview.ts",
-    "pricing:verify": "tsx scripts/pricing/verify-sources.ts"
+    "pricing:verify": "tsx scripts/pricing/verify-sources.ts",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "security:scan": "node scripts/security/secret-scan.mjs staged"
   },
   "engines": {
     "node": ">=20.9"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",
-    "@fontsource/manrope": "^5.3.0",
     "@hookform/resolvers": "^7.0.7",
     "@radix-ui/react-accordion": "^1.3.1",
     "@radix-ui/react-dialog": "^1.3.1",
@@ -40,7 +48,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.7",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.6",

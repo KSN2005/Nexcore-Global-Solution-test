@@ -2,14 +2,14 @@ import { z } from "zod";
 import { coreReply } from "@/server/services/core-service";
 import { searchServices } from "@/server/repositories/service-repository";
 import { getPricing } from "@/server/pricing/pricing-repository";
-import { rateLimit, clientKey } from "@/lib/security/rate-limit";
+import { sharedRateLimit, clientKey } from "@/lib/security/rate-limit";
 import { ok, fail, parseJsonBody } from "@/lib/utils/api";
 
 export const runtime = "nodejs";
 const Body = z.object({ message: z.string().trim().min(1).max(2000) });
 
 export async function POST(req: Request) {
-  const rl = rateLimit(`core:${clientKey(req)}`, 20);
+  const rl = await sharedRateLimit(`core:${clientKey(req)}`, 20);
   if (!rl.ok) return fail("rate_limited", "You're sending messages quickly. Wait a minute and try again.", 429, undefined, { "Retry-After": String(rl.retryAfter) });
   if (!req.headers.get("content-type")?.includes("application/json")) return fail("bad_request", "Send JSON.", 415);
   const raw = await parseJsonBody(req, 16_384);

@@ -4,7 +4,8 @@
  * source and last-verified date, and hands uncertain cases to a person.
  */
 import { calculate, type EngineData } from "./engine";
-import { inr, QUOTE_STATUS, shortDate } from "./format";
+import { CONTACT_FOR_PRICING, isPackagePriceApproved, isServicePriceApproved } from "./approval";
+import { inr, shortDate } from "./format";
 import type { Breakdown, Inputs, PricedService } from "./types";
 import type { InternationalPackage } from "@/config/pricing/international";
 import { INDIAN_STATES } from "@/config/pricing/sources";
@@ -13,6 +14,7 @@ export type PricingAnswer = {
   kind: "price" | "documents" | "international";
   service?: { slug: string; name: string };
   text: string;
+  priceApproved?: boolean;
   breakdown?: Breakdown;
   bullets?: string[];
   sources?: { label: string; url: string; lastVerified?: string }[];
@@ -89,12 +91,28 @@ export function pricingAnswer(message: string, ctx: { services: PricedService[];
     const region = /\b(canada|canadian)\b/.test(t) ? "canada" : /\b(uae|dubai|emirates)\b/.test(t) ? "uae" : "us";
     const pk = ctx.international.filter((p) => p.region === region);
     if (!pk.length) return null;
+    const allApproved = pk.every((p) => isPackagePriceApproved(p, ctx.data.tax).approved);
+    if (!allApproved) {
+      return {
+        kind: "international",
+        priceApproved: false,
+        escalate: true,
+        text: `${region === "canada" ? "Canadian" : region === "uae" ? "UAE" : "US"} bookkeeping packages: ${CONTACT_FOR_PRICING}. Billing schedule and included transaction volumes are confirmed in your quote.`,
+        bullets: pk.map((p) =>
+          isPackagePriceApproved(p, ctx.data.tax).approved
+            ? `${p.name}: starting at ${p.currency === "USD" ? "US$" + p.startingAmount : "₹" + p.startingAmount.toLocaleString("en-IN")} ${p.billingUnit}`
+            : `${p.name}: ${CONTACT_FOR_PRICING}`,
+        ),
+      };
+    }
     return {
-      kind: "international", escalate: false,
+      kind: "international",
+      priceApproved: true,
+      escalate: false,
       text: region === "uae"
-        ? "UAE bookkeeping is priced in Indian rupees. The billing period and included transactions are confirmed in your quote."
-        : `${region === "canada" ? "Canadian" : "US"} bookkeeping starts at US$${pk[0].startingAmount} (USD${region === "canada" ? ", not CAD" : ""}). The billing unit is confirmed in your quote. The Indian ₹2,000 professional fee does not apply.`,
-      bullets: pk.map((p) => `${p.name}: starting at ${p.currency === "USD" ? "US$" + p.startingAmount : "₹" + p.startingAmount.toLocaleString("en-IN")}${p.billingUnit ? " " + p.billingUnit : ""}`),
+        ? "UAE bookkeeping is priced in Indian rupees. Billing schedule and included transactions are shown below."
+        : `${region === "canada" ? "Canadian" : "US"} bookkeeping starts at US$${pk[0].startingAmount} (USD${region === "canada" ? ", not CAD" : ""}), ${pk[0].billingUnit}.`,
+      bullets: pk.map((p) => `${p.name}: starting at ${p.currency === "USD" ? "US$" + p.startingAmount : "₹" + p.startingAmount.toLocaleString("en-IN")} ${p.billingUnit}`),
     };
   }
 
@@ -109,29 +127,46 @@ export function pricingAnswer(message: string, ctx: { services: PricedService[];
 
   const provided = extractInputs(text, service);
   const b = calculate(service, provided, ctx.data, now);
+  const approval = isServicePriceApproved(service, b, ctx.data);
   const gov = b.lines.filter((l) => l.kind === "government");
   const parts: string[] = [];
-  parts.push(`${service.name}: ${QUOTE_STATUS[b.status].label.toLowerCase()}.`);
-  if (b.status === "custom_quote") parts.push("Our fee for this is quoted after we look at your case; government fees are shown separately.");
-  else parts.push(`Government fees and NexCore's ₹2,000 professional fee are listed separately${b.totals.tax ? ", with GST on our fee" : ""}.`);
-  if (b.status === "incomplete") parts.push("At least one government fee is subject to official verification, so it is not in the total.");
+  if (!approval.approved) {
+    parts.push(`${service.name}: ${CONTACT_FOR_PRICING}.`);
+    parts.push("Fees are listed separately and confirmed only after verification and approval by our team.");
+    if (b.status === "incomplete") parts.push("At least one government fee is subject to official verification and cannot be added to a final total.");
+  } else {
+    parts.push(`${service.name}: verified pricing.`);
+    parts.push(`Government fees and NexCore's ${inr(b.totals.professional)} professional fee are listed separately${b.totals.tax ? ", with GST on our fee" : ""}.`);
+  }
   const ask = fieldsToAsk(service, provided, b.missing);
-  if (ask.length) parts.push(`To make this exact, tell me: ${ask.join(", ")}.`);
+  if (ask.length) parts.push(`To confirm the details for your quote, tell me: ${ask.join(", ")}.`);
   const sources = gov.filter((l) => l.evidenceUrl).map((l) => ({ label: l.label, url: l.evidenceUrl!, lastVerified: l.lastVerified }));
   return {
-    kind: "price", service: { slug: service.slug, name: service.name }, breakdown: b, ask, sources,
-    escalate: b.status !== "verified",
+    kind: "price", service: { slug: service.slug, name: service.name }, priceApproved: approval.approved, breakdown: b, ask, sources,
+    escalate: !approval.approved,
     text: parts.join(" "),
   };
 }
 
 /** Plain-text breakdown lines for chat UIs. */
-export function breakdownRows(b: Breakdown): { label: string; value: string; note?: string }[] {
-  const rows = b.lines.map((l) => ({
-    label: l.label,
-    value: l.amount === null ? (l.kind === "government" ? "Subject to official verification" : l.kind === "professional" ? "Custom quote" : "Quoted separately") : inr(l.amount),
-    note: l.kind === "government" && l.lastVerified && l.status === "verified" ? `Verified ${shortDate(l.lastVerified)}` : l.status === "pending" ? "Pending official verification" : l.status === "needs_review" ? "Under review" : undefined,
-  }));
-  rows.push({ label: b.status === "verified" ? "Total" : "Estimated total", value: inr(b.totals.total), note: b.status === "incomplete" ? "Excludes fees pending verification" : undefined });
+export function breakdownRows(b: Breakdown, priceApproved = false): { label: string; value: string; note?: string }[] {
+  const rows = b.lines.map((l) => {
+    const govVerified = l.kind === "government" && l.status === "verified" && l.amount !== null;
+    const value = !priceApproved && !govVerified
+      ? (l.kind === "government" && l.amount === null ? "Subject to official verification" : CONTACT_FOR_PRICING)
+      : l.amount === null
+        ? (l.kind === "government" ? "Subject to official verification" : l.kind === "professional" ? "Custom quote" : "Quoted separately")
+        : inr(l.amount);
+    return {
+      label: l.label,
+      value,
+      note: l.kind === "government" && l.lastVerified && l.status === "verified" ? `Verified ${shortDate(l.lastVerified)}` : l.status === "pending" ? "Pending official verification" : l.status === "needs_review" ? "Under review" : undefined,
+    };
+  });
+  rows.push(
+    priceApproved && b.totals.completeTotal !== null
+      ? { label: "Total", value: inr(b.totals.completeTotal), note: undefined }
+      : { label: "Pricing", value: CONTACT_FOR_PRICING, note: b.status === "incomplete" ? "Excludes fees pending verification" : "Confirmed in your written quote" },
+  );
   return rows;
 }

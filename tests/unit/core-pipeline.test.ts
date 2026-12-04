@@ -157,13 +157,38 @@ describe("voice", () => {
   });
 });
 
-describe("Nexcore pricing uses approved data", () => {
-  it("answers from the pricing engine, and a missing government fee is not filled in", () => {
-    const a = ask("GST registration ki fees kitni hai?");
-    expect(a.kind).toBe("pricing");
-    expect(a.table?.some((r) => /₹2,000/.test(r.value))).toBe(true);
+describe("Nexcore pricing separates publication from price approval", () => {
+  it("shows Contact for pricing for repo defaults and missing fees, and only quotes figures when explicitly approved", () => {
+    const repoDefault = ask("GST registration ki fees kitni hai?");
+    expect(repoDefault.kind).toBe("pricing");
+    expect(JSON.stringify(repoDefault)).toMatch(/Contact for pricing/);
+    expect(JSON.stringify(repoDefault)).not.toMatch(/₹2,000/);
+
+    const approvedData = {
+      ...SEED_ENGINE_DATA,
+      tax: { ...SEED_ENGINE_DATA.tax, reviewedBy: "ca-reviewer", reviewedOn: "2026-12-01" },
+      professional: {
+        ...SEED_ENGINE_DATA.professional,
+        "in-standard": { ...SEED_ENGINE_DATA.professional["in-standard"], approvedBy: "partner-1", approvedAt: "2026-12-01" },
+      },
+      fees: {
+        ...SEED_ENGINE_DATA.fees,
+        "udyam": { ...SEED_ENGINE_DATA.fees["udyam"] },
+      },
+    };
+    const approvedServices = PRICED_SERVICES.map((s) =>
+      s.slug === "udyam-registration" ? { ...s, priceApproved: true, approvedBy: "partner-1", approvedAt: "2026-12-01" } : s,
+    );
+    const approvedAns = runCore(
+      { message: "Udyam registration ki fees kitni hai?" },
+      { now, pricing: { services: approvedServices, data: approvedData, international: INTERNATIONAL_PACKAGES } },
+    );
+    expect(approvedAns.kind).toBe("pricing");
+    expect(approvedAns.table?.some((r) => /₹2,000/.test(r.value))).toBe(true);
+
     const b = ask("Shops and establishment registration ka cost kitna hai? Delhi");
     expect(JSON.stringify(b.table)).toMatch(/Subject to official verification/);
+    expect(JSON.stringify(b.table)).toMatch(/Contact for pricing/);
   });
 });
 

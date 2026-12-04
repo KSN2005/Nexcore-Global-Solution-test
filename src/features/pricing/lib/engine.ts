@@ -202,12 +202,21 @@ export function calculate(service: PricedService, rawInputs: Inputs, data: Engin
   if (lines.some((l) => l.isAdditionalFee && (l.amount ?? 0) > 0)) warnings.push("Additional fees for late filing are charged by the authority. Penalties, interest and tax dues are not included.");
 
   const govUnknown = lines.some((l) => l.kind === "government" && l.amount === null);
+  const completeTotal =
+    status === "verified" && !govUnknown && professional !== null && thirdPartyUnpriced === 0
+      ? governmentKnown + professional + thirdParty + tax
+      : null;
+  const total =
+    govUnknown || professional === null || thirdPartyUnpriced > 0
+      ? null
+      : governmentKnown + professional + thirdParty + tax;
   return {
     service: service.slug, currency: "INR", lines,
     totals: {
       government: govUnknown ? null : governmentKnown,
       governmentKnown, professional, thirdParty, thirdPartyUnpriced, tax,
-      total: governmentKnown + (professional ?? 0) + thirdParty + tax,
+      total,
+      completeTotal,
     },
     status,
     assumptions: describeInputs(service.fields, inputs),

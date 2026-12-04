@@ -26,21 +26,3 @@ export const LOGO = {
   symbolOnWhite: "/assets/logo/nexcore-symbol-on-white.svg",
   symbolOnCharcoal: "/assets/logo/nexcore-symbol-on-charcoal.svg",
 } as const;
-
-export type NavItem = { href: string; label: string };
-export const MAIN_NAV: NavItem[] = [
-  { href: "/services", label: "Services" },
-  { href: "/calculators", label: "Calculators" },
-  { href: "/resources", label: "Resources" },
-  { href: "/about", label: "About" },
-  { href: "/contact", label: "Contact" },
-];
-
-export const COUNTRIES = [
-  { code: "IN", name: "India", status: "available" },
-  { code: "US", name: "United States", status: "available" },
-  { code: "AE", name: "United Arab Emirates", status: "not-confirmed" },
-  { code: "GB", name: "United Kingdom", status: "not-confirmed" },
-  { code: "CA", name: "Canada", status: "not-confirmed" },
-  { code: "AU", name: "Australia", status: "not-confirmed" },
-] as const;

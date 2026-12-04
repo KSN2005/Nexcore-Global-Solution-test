@@ -1,0 +1,2 @@
+#!/usr/bin/env sh
+node scripts/security/secret-scan.mjs staged

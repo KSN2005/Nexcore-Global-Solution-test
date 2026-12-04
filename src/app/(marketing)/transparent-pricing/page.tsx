@@ -6,10 +6,17 @@ import { Calculator } from "@/features/pricing/components/Calculator";
 import { PricingEnhancer } from "@/features/pricing/components/PricingEnhancer";
 import { getPricing } from "@/server/pricing/pricing-repository";
 import { calculate, effectiveStatus } from "@/features/pricing/lib/engine";
+import {
+  CONTACT_FOR_PRICING,
+  isProfessionalRuleApproved,
+  isServicePriceApproved,
+  isTaxApproved,
+} from "@/features/pricing/lib/approval";
 import { FEE_STATUS, inr, shortDate } from "@/features/pricing/lib/format";
 import { PRICING_DISCLAIMER } from "@/config/pricing/settings";
 import { REGION_PAGES } from "@/config/pricing/international";
 
+export const revalidate = 300;
 export const metadata: Metadata = {
   title: "Transparent pricing",
   description: "Government fees at actuals, NexCore's professional fee upfront and GST shown separately, for company registration, GST, income tax, trademarks, licences and accounting.",
@@ -20,34 +27,30 @@ function Receipt({ data }: { data: Awaited<ReturnType<typeof getPricing>> }) {
   const svc = data.services.find((x) => x.slug === "trademark-registration");
   if (!svc) return null;
   const b = calculate(svc, { applicantType: "special", classes: 1, filingMode: "e" }, data.data);
+  const approval = isServicePriceApproved(svc, b, data.data);
   const gov = b.lines.find((l) => l.kind === "government");
+  const govVerified = gov?.status === "verified" && gov.amount !== null;
   return (
     <figure className="relative mx-auto w-full max-w-md">
       <div className="rounded-[6px] border border-sage/50 bg-moss p-6 text-parchment">
         <div className="flex items-center justify-between text-sm"><span className="font-semibold">Trademark registration</span>
-          <span className="inline-flex items-center gap-1.5 rounded-[4px] border border-sage/60 bg-olive px-2.5 py-0.5 text-xs font-semibold text-parchment"><span aria-hidden className="size-1.5 rounded-full bg-sage" />{b.status === "verified" ? "Verified" : "Estimated"}</span></div>
+          <span className="inline-flex items-center gap-1.5 rounded-[4px] border border-sage/60 bg-olive px-2.5 py-0.5 text-xs font-semibold text-parchment"><span aria-hidden className="size-1.5 rounded-full bg-sage" />{approval.approved ? "Verified" : CONTACT_FOR_PRICING}</span></div>
         <p className="mt-1 text-xs text-sage-pale">Individual · 1 class · e-filing</p>
         <dl className="mt-5 space-y-3 text-sm">
-          <div className="flex justify-between"><dt className="text-parchment/85">Government fee<span className="block text-xs text-sage-pale">IP India{gov?.lastVerified ? ` · verified ${shortDate(gov.lastVerified)}` : ""}</span></dt><dd className="num font-semibold">{inr(b.totals.governmentKnown)}</dd></div>
-          <div className="flex justify-between"><dt className="text-parchment/85">NexCore professional fee</dt><dd className="num font-semibold">{inr(b.totals.professional)}</dd></div>
-          <div className="flex justify-between"><dt className="text-parchment/85">GST on our fee (18%)</dt><dd className="num font-semibold">{inr(b.totals.tax)}</dd></div>
+          <div className="flex justify-between"><dt className="text-parchment/85">Government fee<span className="block text-xs text-sage-pale">IP India{gov?.lastVerified ? ` · verified ${shortDate(gov.lastVerified)}` : ""}</span></dt><dd className="num font-semibold">{govVerified ? inr(b.totals.governmentKnown) : CONTACT_FOR_PRICING}</dd></div>
+          <div className="flex justify-between"><dt className="text-parchment/85">NexCore professional fee</dt><dd className="num font-semibold">{approval.approved ? inr(b.totals.professional) : CONTACT_FOR_PRICING}</dd></div>
+          <div className="flex justify-between"><dt className="text-parchment/85">GST on our fee ({data.data.tax.professionalFeeGstRate}%)</dt><dd className="num font-semibold">{approval.approved ? inr(b.totals.tax) : "Confirmed in quote"}</dd></div>
           <div className="flex justify-between"><dt className="text-parchment/85">Hidden charges</dt><dd className="num font-semibold">₹0</dd></div>
         </dl>
         <div className="mt-5 flex items-end justify-between border-t border-dashed border-sage/50 pt-4">
-          <span className="text-sm text-sage-pale">Total payable</span><span className="num text-4xl font-extrabold text-parchment">{inr(b.totals.total)}</span>
+          <span className="text-sm text-sage-pale">{approval.approved ? "Total payable" : "Pricing"}</span>
+          <span className={`num font-extrabold text-parchment ${approval.approved ? "text-4xl" : "text-2xl"}`}>{approval.approved ? inr(b.totals.completeTotal) : CONTACT_FOR_PRICING}</span>
         </div>
       </div>
-      <figcaption className="mt-3 text-center text-xs text-sage-pale">A real calculation from our live fee data</figcaption>
+      <figcaption className="mt-3 text-center text-xs text-sage-pale">{approval.approved ? "A real calculation from our approved live fee data" : "Official government fees and NexCore quotes are separated once approved"}</figcaption>
     </figure>
   );
 }
-
-const FORMULA = [
-  { k: "Government fee", d: "Paid to the authority, at actuals" },
-  { k: "Professional fee", d: "NexCore's fee, ₹2,000 per defined service" },
-  { k: "Third-party charges", d: "Only when needed, e.g. DSC or stamp paper" },
-  { k: "GST", d: "18% on our professional fee" },
-];
 
 export default async function TransparentPricingPage() {
   const p = await getPricing();
@@ -55,6 +58,13 @@ export default async function TransparentPricingPage() {
   const counts = { verified: 0, pending: 0, needs_review: 0, unknown: 0 };
   for (const f of Object.values(p.data.fees)) counts[effectiveStatus(f, now).status]++;
   const scope = p.data.professional["in-standard"];
+  const proApproved = isTaxApproved(p.data.tax) && isProfessionalRuleApproved(scope);
+  const formula = [
+    { k: "Government fee", d: "Paid to the authority, at actuals" },
+    { k: "Professional fee", d: proApproved && scope ? `NexCore's fee, ${inr(scope.amount)} per defined service` : "NexCore's upfront fee, confirmed in your quote" },
+    { k: "Third-party charges", d: "Only when needed, e.g. DSC or stamp paper" },
+    { k: "GST", d: `${p.data.tax.professionalFeeGstRate}% on our professional fee` },
+  ];
   return (
     <div id="pricing-root">
       <section className="page-hero surface-grid surface-grid-fade border-b border-dline">
@@ -79,7 +89,7 @@ export default async function TransparentPricingPage() {
             <p className="mt-3 text-muted">Each part is shown on its own line, on every card, calculation and quotation.</p>
           </div>
           <ol className="grid overflow-hidden rounded-[6px] border border-sage bg-bone sm:grid-cols-2 lg:grid-cols-4">
-            {FORMULA.map((f, i) => (
+            {formula.map((f, i) => (
               <li key={f.k} className="border-b border-sage p-5 sm:[&:nth-child(odd)]:border-r lg:border-b-0 lg:border-r lg:last:border-r-0">
                 <p className="num text-sm font-bold text-olive">{i === 0 ? "" : "+ "}{f.k}</p>
                 <p className="mt-1.5 text-sm text-muted">{f.d}</p>
@@ -90,7 +100,7 @@ export default async function TransparentPricingPage() {
 
         <div className="mt-8 grid gap-6 lg:grid-cols-2">
           <div className="rounded-[6px] border border-sage bg-bone p-6">
-            <h3 className="text-lg font-bold">What the {inr(scope?.amount ?? null)} professional fee covers</h3>
+            <h3 className="text-lg font-bold">What the {proApproved && scope ? `${inr(scope.amount)} ` : ""}professional fee covers</h3>
             <ul className="mt-4 space-y-2.5 text-sm">{scope?.scope.map((x) => <li key={x} className="flex gap-2.5"><span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-olive" />{x}</li>)}</ul>
             <p className="mt-4 text-sm text-muted">One fee per defined service, never multiplied by the documents inside it. Bigger work is marked <strong className="text-ink">Custom quote</strong>; accounting and international work have their own packages.</p>
           </div>
@@ -113,7 +123,7 @@ export default async function TransparentPricingPage() {
 
       <section aria-labelledby="intl-title" className="container-x section-y">
         <h2 id="intl-title" className="text-3xl font-extrabold tracking-tight sm:text-4xl">International bookkeeping</h2>
-        <p className="mt-2 max-w-2xl text-muted">Separate prices that never include the Indian ₹2,000 fee.</p>
+        <p className="mt-2 max-w-2xl text-muted">Separate regional packages priced independently of Indian domestic engagements.</p>
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {REGION_PAGES.filter((r) => r.region).map((r) => (
             <Link key={r.slug} href={`/${r.slug}`} className="rounded-[6px] border border-sage bg-bone p-5 transition-colors hover:border-olive hover:bg-sage-pale">

@@ -26,6 +26,39 @@ export function azureTts(o: { key: string; region: string; voiceEn: string; voic
   };
 }
 
+export class TtsQuotaError extends Error {
+  readonly reason: "unavailable" | "exhausted";
+  constructor(reason: "unavailable" | "exhausted") {
+    super(`TTS quota ${reason}`);
+    this.name = "TtsQuotaError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * Wraps a TTS provider with an atomic quota check/reservation hook on cache misses.
+ * Because `cached(withQuota(azure, ...))` checks the cache first, repeated lines cost nothing.
+ */
+export function withQuota(
+  inner: TtsProvider,
+  acquire: (text: string, lang: Lang) => Promise<{ settle: (succeeded: boolean) => Promise<void> }>,
+): TtsProvider {
+  return {
+    name: inner.name,
+    async synthesize(text, lang) {
+      const lease = await acquire(text, lang);
+      let ok = false;
+      try {
+        const audio = await inner.synthesize(text, lang);
+        ok = true;
+        return audio;
+      } finally {
+        await lease.settle(ok);
+      }
+    },
+  };
+}
+
 /** Small in-memory cache so repeats ("dobara bolo") and common lines don't cost a second call. */
 export function cached(p: TtsProvider, max = 200): TtsProvider {
   const m = new Map<string, ArrayBuffer>();

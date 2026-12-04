@@ -33,6 +33,8 @@ describe("pricing engine", () => {
     expect(stamp.amount).toBeNull();
     expect(b.status).toBe("incomplete");
     expect(b.totals.government).toBeNull();
+    expect(b.totals.total).toBeNull();
+    expect(b.totals.completeTotal).toBeNull();
     expect(b.warnings.join(" ")).toMatch(/subject to official verification/);
     // with an administrator-approved state rate it is used
     const data: EngineData = { ...D, fees: { ...D.fees, "stamp-duty-incorporation": { ...D.fees["stamp-duty-incorporation"], status: "verified", lastVerified: "2026-11-19", rule: { type: "stateTable", field: "state", table: { Delhi: 20_000 } } } } };

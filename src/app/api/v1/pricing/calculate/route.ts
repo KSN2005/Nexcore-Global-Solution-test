@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { calculate } from "@/features/pricing/lib/engine";
+import { sanitizePublicCalculation } from "@/features/pricing/lib/approval";
 import { inputsSchema } from "@/server/pricing/quote-service";
 import { getPricing } from "@/server/pricing/pricing-repository";
 import { rateLimit, clientKey } from "@/lib/security/rate-limit";
@@ -13,7 +14,15 @@ async function run(serviceSlug: string, inputs: Record<string, string | number |
     const p = await getPricing();
     const s = p.services.find((x) => x.slug === serviceSlug);
     if (!s) return fail("not_found", "No such service.", 404);
-    return ok({ ...calculate(s, inputs, p.data), dataSource: p.source, note: "An estimate for information. Payable amounts are confirmed in a quotation." });
+    const breakdown = calculate(s, inputs, p.data);
+    const sanitized = sanitizePublicCalculation(s, breakdown, p.data);
+    return ok({
+      ...sanitized,
+      dataSource: p.source,
+      note: sanitized.approved
+        ? "Every figure above matches verified official sources and approved schedules."
+        : "Contact for pricing. Exact fees are issued only after verification and explicit approval.",
+    });
   } catch (e) {
     console.error("pricing.calculate failed", e instanceof Error ? e.message : e);
     return fail("unavailable", "Pricing data isn't available right now.", 503);

@@ -9,6 +9,7 @@ import { retrieve, type Hit } from "./retrieve";
 import { SOURCES, type SourceRecord } from "./sources";
 import { emiCalc, gstCalc, numbersIn, rs } from "./tools";
 import { wordsToDigits } from "./speech";
+import { containsSensitiveSecret, redactSensitiveInput } from "./redact";
 import { pricingAnswer, breakdownRows } from "@/features/pricing/lib/assistant";
 import type { EngineData } from "@/features/pricing/lib/engine";
 import type { PricedService } from "@/features/pricing/lib/types";
@@ -133,8 +134,29 @@ export function runCore(input: CoreInput, ctx: CoreContext = {}): CoreAnswer {
   const now = ctx.now ?? new Date();
   const store = ctx.store ?? SOURCES;
   const prev = input.state ?? {};
-  const message = wordsToDigits(input.message.trim().slice(0, 2000));
+  const rawMessage = input.message.trim().slice(0, 2000);
+  const red = redactSensitiveInput(wordsToDigits(rawMessage));
+  const message = red.sanitized;
   const lang: Lang = input.lang ?? (prev.langLocked ? prev.lang! : detectLang(message, prev.lang));
+  if (containsSensitiveSecret(rawMessage)) {
+    const blockedText = T(lang, {
+      en: "Please don't share OTPs, passwords, PINs, card details or API keys here. NexCore will never ask for them.",
+      hl: "Kripya OTP, password, PIN, card details ya API keys yahan share na karein. NexCore kabhi bhi yeh details nahi maangta.",
+      hi: "कृपया यहाँ OTP, पासवर्ड, PIN, कार्ड विवरण या API कुंजी साझा न करें। NexCore कभी भी ये जानकारी नहीं माँगता।",
+    });
+    return {
+      kind: "fallback",
+      lang,
+      lead: blockedText,
+      claims: [],
+      warnings: [],
+      citations: [],
+      actions: [{ label: T(lang, { en: "Talk to an expert", hl: "Expert se baat karein", hi: "विशेषज्ञ से बात करें" }), href: "/contact#enquire" }],
+      speak: blockedText,
+      state: { ...prev, lang },
+      meta: { mode: "deterministic", ms: { total: Date.now() - t0 }, tokens: { input: 0, output: 0 }, period: "Current" },
+    };
+  }
   let intent = detectIntent(message, prev.topic);
   const period = resolvePeriod(message, now, prev.period);
   let slots = extractSlots(message, intent === prev.topic || intent === "example" || intent === "confirm_yes" ? prev.slots : {});
@@ -194,10 +216,12 @@ export function runCore(input: CoreInput, ctx: CoreContext = {}): CoreAnswer {
   if (intent === "pricing" && ctx.pricing) {
     const a = pricingAnswer(message, ctx.pricing, now);
     if (a) {
-      const lead = lang === "en" ? a.text : T(lang, { en: "", hl: `${a.service?.name ?? "Service"}: government fee aur Nexcore ki professional fee alag-alag dikhayi gayi hain.`, hi: `${a.service?.name ?? "सेवा"}: सरकारी फीस और Nexcore की प्रोफेशनल फीस अलग-अलग दिखाई गई हैं।` });
+      const lead = lang === "en" ? a.text : a.priceApproved
+        ? T(lang, { en: "", hl: `${a.service?.name ?? "Service"}: government fee aur Nexcore ki professional fee alag-alag dikhayi gayi hain.`, hi: `${a.service?.name ?? "सेवा"}: सरकारी फीस और Nexcore की प्रोफेशनल फीस अलग-अलग दिखाई गई हैं।` })
+        : T(lang, { en: "", hl: `${a.service?.name ?? "Service"}: Contact for pricing. Sahi fees verification ke baad quote mein confirm ki jaati hain.`, hi: `${a.service?.name ?? "सेवा"}: मूल्य जानने के लिए संपर्क करें। सटीक फीस सत्यापन के बाद कोटेशन में बताई जाती है।` });
       return base("pricing", lead, {
-        table: a.breakdown ? breakdownRows(a.breakdown) : undefined, checklist: a.bullets,
-        warnings: a.breakdown && a.breakdown.status !== "verified" ? a.breakdown.warnings : [],
+        table: a.breakdown ? breakdownRows(a.breakdown, a.priceApproved ?? false) : undefined, checklist: a.bullets,
+        warnings: !a.priceApproved || (a.breakdown && a.breakdown.status !== "verified") ? (a.breakdown?.warnings ?? []) : [],
         ask: a.ask?.length ? T(lang, { en: `To make this exact, tell me: ${a.ask.join(", ")}.`, hl: `Exact figure ke liye bataiye: ${a.ask.join(", ")}.`, hi: `सटीक आंकड़े के लिए बताइए: ${a.ask.join(", ")}।` }) : undefined,
         actions: a.service ? [{ label: T(lang, { en: "Open price calculator", hl: "Price calculator kholein", hi: "मूल्य कैलकुलेटर खोलें" }), href: `/transparent-pricing?service=${a.service.slug}#calculator` }, { label: T(lang, { en: "Request a quote", hl: "Quote mangwaayein", hi: "कोटेशन मँगवाएँ" }), href: "/contact#enquire" }] : []
       });

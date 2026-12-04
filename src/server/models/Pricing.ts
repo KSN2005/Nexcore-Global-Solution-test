@@ -45,7 +45,7 @@ const GovernmentFeeScheduleSchema = schema(
 GovernmentFeeScheduleSchema.index({ status: 1, lastVerified: 1 });
 
 const ProfessionalFeeRuleSchema = schema(
-  { key, label: String, amount: { type: Number, required: true, min: 0 }, scope: [String], version: { type: Number, default: 1 } },
+  { key, label: String, amount: { type: Number, required: true, min: 0 }, scope: [String], version: { type: Number, default: 1 }, approvedBy: String, approvedAt: String },
   { timestamps: true },
 );
 
@@ -84,6 +84,9 @@ const PricedServiceSchema = schema(
     documents: [String],
     timeline: String,
     published: { type: Boolean, default: true },
+    priceApproved: { type: Boolean, default: false },
+    approvedBy: String,
+    approvedAt: String,
     archivedAt: { type: Date, default: null },
   },
   { timestamps: true },
@@ -102,6 +105,9 @@ const InternationalPackageSchema = schema(
     scope: [String],
     excludes: [String],
     integrations: [String],
+    priceApproved: { type: Boolean, default: false },
+    approvedBy: String,
+    approvedAt: String,
   },
   { timestamps: true },
 );
@@ -140,6 +146,8 @@ const LineSchema = schema({ kind: String, key: String, label: String, amount: { 
 const QuotationSchema = schema(
   {
     reference: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, trim: true, unique: true, sparse: true },
+    requestDigest: { type: String, trim: true },
     serviceSlug: { type: String, required: true, index: true },
     inputs: { type: SchemaCtor.Types.Mixed, default: {} },
     lines: [LineSchema],

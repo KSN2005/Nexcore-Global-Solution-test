@@ -154,8 +154,11 @@ test("contact form validates, retains input on 503 failure, and succeeds only on
     await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Demo Customer (test)");
   }
 
-  // Mock 201 success response to verify UI flow when backend succeeds
+  // Mock 201 success response to verify UI flow & idempotencyKey when visitor retries
+  const capturedPayloads: { idempotencyKey?: string }[] = [];
   await page.route("**/api/v1/leads", async (route) => {
+    const reqBody = route.request().postDataJSON() as { idempotencyKey?: string } | null;
+    if (reqBody) capturedPayloads.push(reqBody);
     await route.fulfill({
       status: 201,
       contentType: "application/json",
@@ -164,6 +167,37 @@ test("contact form validates, retains input on 503 failure, and succeeds only on
   });
   await form.getByRole("button", { name: "Request consultation" }).click();
   await expect(page.getByText(/Your reference is NXL-TEST1234/)).toBeVisible();
+  expect(capturedPayloads[0]?.idempotencyKey).toMatch(/^[a-zA-Z0-9_-]{8,80}$/);
+});
+
+test("contact form stays readable, shows accessible alert, and retains inputs when Turnstile verification is missing in staging/prod", async ({ page }) => {
+  await page.route("**/api/v1/leads", async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: {
+          code: "bot_protection_misconfigured",
+          message: "Online submissions require security verification and are temporarily unavailable. Please contact our team by phone or email.",
+        },
+      }),
+    });
+  });
+  await go(page, "/contact");
+  const form = page.locator("main form");
+  await form.getByLabel("Name", { exact: true }).fill("Priya Sharma");
+  await form.getByLabel("Email", { exact: true }).fill("priya@example.com");
+  await form.getByLabel("What do you need help with?").selectOption("GST");
+  await form.getByLabel("Message", { exact: true }).fill("Need monthly GST filing support.");
+  await form.getByRole("checkbox").check();
+  await form.getByRole("button", { name: "Request consultation" }).click();
+
+  const alert = form.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("security verification");
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Priya Sharma");
+  await expect(form.getByLabel("Email", { exact: true })).toHaveValue("priya@example.com");
+  await expect(form.getByLabel("Message", { exact: true })).toHaveValue("Need monthly GST filing support.");
 });
 
 test("transparent pricing filters and live calculator update dynamically", async ({ page }) => {
@@ -173,7 +207,7 @@ test("transparent pricing filters and live calculator update dynamically", async
   await searchBox.fill("Trademark");
   await expect(page.locator("[data-count]")).toContainText(/\d+ service/);
   await page.locator("#calc-service").selectOption("trademark-registration");
-  await expect(page.locator("[data-calc-output]")).toContainText("Total payable");
+  await expect(page.locator("[data-calc-output]")).toContainText("Contact for pricing");
 });
 
 test("calculator hub shows only the 8 retained tools, keeps figures out of URLs, and retires the 16 old URLs", async ({ page, request }) => {
